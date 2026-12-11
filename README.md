@@ -78,3 +78,6 @@ Pontos de atenção: o MP exige e-mail do pagador (usamos um fixo); a validade r
 Chip exclusivo e "aquecido" por alguns dias antes de conectar · só reagir ao grupo da turma (`GROUP_JID`) ·
 sem mensagens em massa nem DM para quem não salvou o número · poucas mensagens, com pausa entre elas ·
 nunca usar um número pessoal. Mesmo assim o risco existe: use ferramenta não oficial é violação dos termos do WhatsApp.
+
+## Teste de conexão
+Alteração de teste feita pelo Claude Code para validar a comunicação com o repositório (pode ser descartada).
