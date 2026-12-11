@@ -1,0 +1,62 @@
+# ESQUELETO de produção: confira imagens/variáveis na doc da Evolution API da versão que usar.
+# O bot guarda tudo em /data (SQLite). FAÇA BACKUP desse volume: se o número do WhatsApp
+# for banido, os dados continuam; é só conectar outro chip e adicioná-lo ao grupo.
+#
+# Exposição: SÓ o Caddy fica público (80/443) e ele repassa APENAS /webhook/mercadopago ao bot.
+# O webhook da Evolution e a própria Evolution ficam na rede interna.
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN}          # ex.: turma.seudominio.com.br (DNS apontando para a VM)
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+    depends_on: [bot]
+
+  bot:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      EVOLUTION_URL: http://evolution:8080
+      DB_PATH: /data/turma.db      # precisa ficar aqui: o .env (env_file) sobrescreveria o do Dockerfile
+      SIM_ENABLED: "false"
+    volumes:
+      - botdata:/data
+    depends_on: [evolution]
+
+  evolution:
+    image: ${EVOLUTION_IMAGE:-atendai/evolution-api:latest}   # o nome da imagem mudou entre versões: confira na doc e FIXE a versão
+    restart: unless-stopped
+    environment:
+      SERVER_URL: http://evolution:8080
+      AUTHENTICATION_API_KEY: ${EVOLUTION_APIKEY}
+      DATABASE_ENABLED: "true"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://evo:${PG_PASSWORD}@postgres:5432/evolution
+      CACHE_REDIS_ENABLED: "false"
+      CACHE_LOCAL_ENABLED: "true"
+      # Webhook global apontando para o bot (rede interna):
+      WEBHOOK_GLOBAL_ENABLED: "true"
+      WEBHOOK_GLOBAL_URL: http://bot:3000/webhook/evolution?token=${WEBHOOK_TOKEN}
+      WEBHOOK_EVENTS_MESSAGES_UPSERT: "true"
+    ports:
+      - "127.0.0.1:8080:8080"   # só local: acesse por túnel SSH para escanear o QR code
+    volumes:
+      - evodata:/evolution/instances
+    depends_on: [postgres]
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: evo
+      POSTGRES_PASSWORD: ${PG_PASSWORD}
+      POSTGRES_DB: evolution
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes: { botdata: {}, evodata: {}, pgdata: {}, caddydata: {} }

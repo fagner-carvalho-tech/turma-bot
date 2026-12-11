@@ -1,0 +1,9 @@
+# HTTPS automático (Let's Encrypt). Só o webhook do Mercado Pago é encaminhado.
+{$DOMAIN} {
+	handle /webhook/mercadopago {
+		reverse_proxy bot:3000
+	}
+	handle {
+		respond "not found" 404
+	}
+}

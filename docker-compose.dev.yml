@@ -1,0 +1,25 @@
+# DEV: só Evolution + Postgres em Docker. O bot roda na sua máquina (npm run dev).
+# A Evolution chama o bot no host via host.docker.internal.
+services:
+  evolution:
+    image: ${EVOLUTION_IMAGE:-atendai/evolution-api:latest}   # confira o nome/versão na doc da Evolution
+    environment:
+      SERVER_URL: http://localhost:8080
+      AUTHENTICATION_API_KEY: ${EVOLUTION_APIKEY}
+      DATABASE_ENABLED: "true"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://evo:${PG_PASSWORD}@postgres:5432/evolution
+      CACHE_REDIS_ENABLED: "false"
+      CACHE_LOCAL_ENABLED: "true"
+      WEBHOOK_GLOBAL_ENABLED: "true"
+      WEBHOOK_GLOBAL_URL: http://host.docker.internal:3000/webhook/evolution?token=${WEBHOOK_TOKEN}
+      WEBHOOK_EVENTS_MESSAGES_UPSERT: "true"
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports: ["127.0.0.1:8080:8080"]
+    volumes: [evodata:/evolution/instances]
+    depends_on: [postgres]
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: evo, POSTGRES_PASSWORD: "${PG_PASSWORD}", POSTGRES_DB: evolution }
+    volumes: [pgdata:/var/lib/postgresql/data]
+volumes: { evodata: {}, pgdata: {} }
