@@ -1,5 +1,5 @@
 import type { DB } from './db.ts';
-import { norm, parseMoney, fmtMoney } from './util.ts';
+import { norm, parseMoney, fmtMoney, DEFAULT_TZ } from './util.ts';
 
 export type JobKind = 'convocar' | 'lembrar' | 'mensalidade' | 'devedores';
 export interface Job {
@@ -7,7 +7,7 @@ export interface Job {
   hhmm: number; args: string; active: number; last_run: string | null; created_at: number;
 }
 
-export const DEFAULT_TZ = 'America/Sao_Paulo';
+export { DEFAULT_TZ };
 /** Se o bot ficou fora do ar na hora marcada, ainda executa até 2h depois (no mesmo dia). */
 const CATCHUP_MIN = 120;
 
@@ -37,15 +37,15 @@ export function localParts(date: Date, tz: string): LocalParts {
   };
 }
 
-// ───────── "!agendar seg 09:00 convocar Quinta 20h limite 14 valor 25" ─────────
+// ───────── "!agendar seg 09:00 convocar Quinta 20h limite 14" ─────────
 export type Parsed =
   | { ok: true; kind: JobKind; weekday: number | null; monthday: number | null; hhmm: number; args: string }
   | { ok: false; error: string };
 
 export const SCHEDULE_USAGE =
   'Uso: !agendar <seg|ter|qua|qui|sex|sab|dom|dia 5> <hh:mm> <convocar|lembrar|mensalidade|devedores> [args]\n' +
-  'Ex.: !agendar seg 09:00 convocar Quinta 20h limite 14 valor 25\n' +
-  'Ex.: !agendar qui 18:00 lembrar · !agendar dia 5 10:00 mensalidade valor 80 · !agendar sex 12:00 devedores';
+  'Ex.: !agendar seg 09:00 convocar Quinta 20h limite 14\n' +
+  'Ex.: !agendar qui 18:00 lembrar · !agendar dia 5 10:00 mensalidade valor 20 · !agendar sex 12:00 devedores';
 
 export function parseSchedule(input: string): Parsed {
   const t = input.trim().split(/\s+/).filter(Boolean);
@@ -74,7 +74,7 @@ export function parseSchedule(input: string): Parsed {
   if (kind === 'mensalidade') {
     const m = args.match(/(?:valor\s+)?(?:r\$\s*)?([\d.,]+)/i);
     const cents = m ? parseMoney(m[1]!) : null;
-    if (!cents) return { ok: false, error: 'Mensalidade precisa de valor. Ex.: !agendar dia 5 10:00 mensalidade valor 80' };
+    if (!cents) return { ok: false, error: 'Mensalidade precisa de valor. Ex.: !agendar dia 5 10:00 mensalidade valor 20' };
     return { ok: true, kind, weekday, monthday, hhmm: hh * 60 + mm, args: `valor ${(cents / 100).toFixed(2).replace('.', ',')}` };
   }
   return { ok: true, kind, weekday, monthday, hhmm: hh * 60 + mm, args };

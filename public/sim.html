@@ -41,13 +41,14 @@
     <div class="quick" id="quick"></div>
     <form class="bar" id="f">
       <select id="user"></select>
-      <input id="text" placeholder="Mensagem… (ex.: vou, !lista, !jogo Quinta limite 14 valor 25)" autocomplete="off">
+      <input id="text" placeholder="Mensagem ou legenda… (ex.: vou, !lista, !jogo Quinta 12/03 limite 14)" autocomplete="off">
+      <label id="fileLbl" title="Anexar comprovante (imagem ou PDF)" style="cursor:pointer;padding:8px 10px;border-radius:8px;border:1px solid #cfd4d8;background:#fff">📎<input type="file" id="file" accept="image/*,application/pdf" style="display:none"></label>
       <button>Enviar</button>
     </form>
   </div>
 </div>
 <div class="side">
-  <div class="card"><h3>Privados do bot</h3><div id="dms" class="mut">Nenhum ainda. (Cobranças e Pix vão por DM.)</div></div>
+  <div class="card"><h3>Comprovante</h3><div class="mut">Clique em 📎, escolha a foto ou o PDF do Pix e envie (o texto vira a legenda; ex.: <code>confraternizacao</code>).</div></div>
   <div class="card"><h3>Agendador</h3>
     <div class="mut">Simule o relógio e rode os agendamentos (<code>!agendar</code>, <code>!agenda</code>).</div>
     <input type="datetime-local" id="tickAt" style="width:100%;margin:6px 0;padding:6px;border:1px solid #cfd4d8;border-radius:6px">
@@ -56,6 +57,7 @@
   <div class="card"><h3>Jogo aberto</h3><div id="ev" class="mut">—</div></div>
   <div class="card"><h3>Devendo</h3><div id="debt" class="mut">—</div></div>
   <div class="card"><h3>Caixa</h3><div id="cash" class="mut">—</div></div>
+  <div class="card" id="dmCard" style="display:none"><h3>Privados do bot</h3><div id="dms" class="mut"></div></div>
 </div>
 <script>
 const USERS = [
@@ -80,37 +82,34 @@ function add(kind, who, text) {
 }
 function render(state) {
   const ev = state.event;
-  if (!ev) $('ev').textContent = 'Nenhum. Admin: !jogo Quinta limite 14 valor 25';
+  if (!ev) $('ev').textContent = 'Nenhum. Admin: !jogo Quinta 12/03 limite 14';
   else {
     const r = state.rsvps;
-    $('ev').innerHTML = '<b>' + esc(ev.title) + '</b> · ' + r.confirmed.length + '/' + ev.capacity +
-      (ev.price_cents ? ' · ' + money(ev.price_cents) : '') +
-      '<ul>' + r.confirmed.map(m => '<li>' + esc(m.name) + (m.kind === 'mensalista' ? ' ⭐' : '') + '</li>').join('') + '</ul>' +
+    $('ev').innerHTML = '<b>' + esc(ev.title) + '</b> ' + (ev.game_date ? ev.game_date.split('-').reverse().join('/') : '') + ' · ' + r.confirmed.length + '/' + ev.capacity +
+      '<ul>' + r.confirmed.map(m => '<li>' + esc(m.name) + (m.kind === 'convidado' ? ' <span class="mut">(convidado' + (m.inviter_name ? ' de ' + esc(m.inviter_name) : '') + ')</span>' : '') + '</li>').join('') + '</ul>' +
       (r.waiting.length ? '<div class="mut">Espera: ' + r.waiting.map(m => esc(m.name)).join(', ') + '</div>' : '');
   }
   $('debt').innerHTML = state.debtors.length ? '<ul>' + state.debtors.map(x => '<li>' + esc(x.name) + ': ' + money(x.total) + '</li>').join('') + '</ul>' : 'Ninguém. ✅';
-  $('cash').innerHTML = '<b style="font-size:18px">' + money(state.balance) + '</b>' +
-    '<ul>' + state.ledger.map(l => '<li>' + (l.kind === 'in' ? '＋' : '－') + ' ' + money(l.amount_cents) + ' ' + esc(l.description) + '</li>').join('') + '</ul>';
+  $('cash').innerHTML = '<b style="font-size:18px">' + money(state.balance) + '</b> <span class="mut">Pix ' + money(state.balancePix) + ' · Dinheiro ' + money(state.balanceCash) + '</span>' +
+    '<ul>' + state.ledger.map(l => '<li>#' + l.id + ' ' + l.occurred_on.slice(8) + '/' + l.occurred_on.slice(5, 7) + ' ' + (l.kind === 'in' ? '＋' : '－') + ' ' + money(l.amount_cents) + ' <i>' + esc(l.category) + '</i> ' + esc(l.description) + '</li>').join('') + '</ul>';
 }
-async function send(phone, text) {
+const toBase64 = f => new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = fail; r.readAsDataURL(f); });
+async function send(phone, text, fileObj) {
   const name = nameOf(phone);
-  add('me', name, text);
-  const res = await fetch('/sim/message', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({ phone, name: name.replace(' (admin)', ''), text }) });
+  add('me', name, (fileObj ? '📎 ' + fileObj.name + (text ? '\n' : '') : '') + text);
+  const file = fileObj ? { base64: await toBase64(fileObj), mimetype: fileObj.type || 'application/octet-stream' } : undefined;
+  if (fileObj) add('bot', '⏳', 'Lendo o comprovante…');
+  const res = await fetch('/sim/message', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({ phone, name: name.replace(' (admin)', ''), text, file }) });
   const { replies, state } = await res.json();
-  for (const r of replies) {
-    if (r.to === 'group') add('bot', '🤖 Assessor', r.text);
-    else {
-      if ($('dms').classList.contains('mut')) { $('dms').classList.remove('mut'); $('dms').innerHTML = ''; }
-      $('dms').insertAdjacentHTML('afterbegin', '<div class="dm"><b>→ ' + esc(nameOf(r.to)) + '</b>\n' + esc(r.text) + '</div>');
-    }
-  }
+  if (fileObj && !replies.length) add('bot', '🤖 Assessor', '(ficou quieto: não parece um comprovante de Pix)');
+  showReplies(replies, '🤖 Assessor');
   render(state);
 }
-function showReplies(replies) {
+function showReplies(replies, who = '🤖 Assessor (agendado)') {
   for (const r of replies) {
-    if (r.to === 'group') add('bot', '🤖 Assessor (agendado)', r.text);
+    if (r.to === 'group') add('bot', who, r.text);
     else {
-      if ($('dms').classList.contains('mut')) { $('dms').classList.remove('mut'); $('dms').innerHTML = ''; }
+      $('dmCard').style.display = '';
       $('dms').insertAdjacentHTML('afterbegin', '<div class="dm"><b>→ ' + esc(nameOf(r.to)) + '</b>\n' + esc(r.text) + '</div>');
     }
   }
@@ -124,11 +123,18 @@ $('tickBtn').addEventListener('click', async () => {
   if (!jobs.length) add('bot', '⏰ Agendador', 'Nada para rodar nesse horário.');
   showReplies(replies); render(state);
 });
-$('f').addEventListener('submit', e => { e.preventDefault(); const t = $('text').value.trim(); if (!t) return; $('text').value = ''; send($('user').value, t); });
-const QUICK = [['vou'], ['não vou'], ['!lista'], ['!pix'], ['!devendo'], ['!caixa'], ['!ajuda'], ['paguei']];
+$('file').addEventListener('change', () => { $('fileLbl').style.background = $('file').files.length ? '#d9fdd3' : '#fff'; });
+$('f').addEventListener('submit', e => {
+  e.preventDefault();
+  const t = $('text').value.trim(); const f = $('file').files[0];
+  if (!t && !f) return;
+  $('text').value = ''; $('file').value = ''; $('fileLbl').style.background = '#fff';
+  send($('user').value, t, f);
+});
+const QUICK = [['vou'], ['não vou'], ['!lista'], ['!pendencias'], ['!devendo'], ['!caixa'], ['!extrato'], ['!lancamentos'], ['!ajuda']];
 QUICK.forEach(([t]) => { const b = document.createElement('button'); b.textContent = t; b.onclick = () => send($('user').value, t); $('quick').append(b); });
 fetch('/sim/state').then(r => r.json()).then(render);
-add('bot', '🤖 Assessor', 'Simulador pronto. Escolha quem fala no seletor. Comece com o admin: !jogo Quinta 20h limite 3 valor 25');
+add('bot', '🤖 Assessor', 'Simulador pronto. Escolha quem fala no seletor. Comece com o admin: !jogo Quinta 20h limite 3 · !mensalidade valor 20');
 </script>
 </body>
 </html>
