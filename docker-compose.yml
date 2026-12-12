@@ -2,20 +2,9 @@
 # O bot guarda tudo em /data (SQLite). FAÇA BACKUP desse volume: se o número do WhatsApp
 # for banido, os dados continuam; é só conectar outro chip e adicioná-lo ao grupo.
 #
-# Exposição: SÓ o Caddy fica público (80/443) e ele repassa APENAS /webhook/mercadopago ao bot.
-# O webhook da Evolution e a própria Evolution ficam na rede interna.
+# Exposição: NADA fica público. O bot só recebe o webhook da Evolution pela rede interna
+# (não há mais Mercado Pago, então não precisa de domínio, HTTPS nem porta aberta).
 services:
-  caddy:
-    image: caddy:2-alpine
-    restart: unless-stopped
-    ports: ["80:80", "443:443"]
-    environment:
-      DOMAIN: ${DOMAIN}          # ex.: turma.seudominio.com.br (DNS apontando para a VM)
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddydata:/data
-    depends_on: [bot]
-
   bot:
     build: .
     restart: unless-stopped
@@ -59,4 +48,4 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
 
-volumes: { botdata: {}, evodata: {}, pgdata: {}, caddydata: {} }
+volumes: { botdata: {}, evodata: {}, pgdata: {} }
