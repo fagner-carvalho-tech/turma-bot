@@ -1,102 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb, type DB } from '../src/db.ts';
-import { MockPix, type PixProvider } from '../src/pix.ts';
-import { handle, type Config, type Reply } from '../src/commands.ts';
 import { runDueJobs, remind, dunning } from '../src/scheduler.ts';
 import { parseSchedule, addJob, localParts, listJobs } from '../src/schedule.ts';
 import * as d from '../src/domain.ts';
-import { MercadoPagoPix } from '../src/mercadopago.ts';
+import { setup as baseSetup, gtext, ADMIN, G, TZ } from './helpers.ts';
 
-const ADMIN = '5511900000001';
-const G = 'g1';
-const TZ = 'America/Sao_Paulo';
-
-/** Provedor que registra as chamadas e pode ser "derrubado". */
-function recorder() {
-  const calls: { id: number; attempt?: number }[] = [];
-  const state = { fail: false };
-  const pix: PixProvider = {
-    async createCharge(p) {
-      if (state.fail) throw new Error('provedor fora do ar');
-      calls.push({ id: p.id, attempt: p.attempt });
-      return { code: `CODE-${p.id}-v${p.attempt ?? 1}` };
-    },
-  };
-  return { pix, calls, state };
-}
-
-function setup(pix: PixProvider = new MockPix()) {
-  const db = openDb(':memory:');
-  const cfg: Config = { admins: new Set([ADMIN]), pix, tz: TZ };
-  const say = (phone: string, name: string, text: string): Promise<Reply[]> =>
-    handle(db, { groupId: G, senderPhone: phone, senderName: name, text }, cfg);
-  return { db, cfg, say };
-}
-const gtext = (r: Reply[]) => r.filter((x) => x.to === 'group').map((x) => x.text).join('\n');
-const dms = (r: Reply[]) => r.filter((x) => x.to !== 'group');
+const setup = () => baseSetup({ pixKey: 'turmadabola@gmail.com' });
 const at = (iso: string) => new Date(iso);
-
-// ───────── Pix vencido ─────────
-test('!pix regenera só o código vencido (attempt+1) e preserva o que ainda vale', async () => {
-  const rec = recorder();
-  const { db, say } = setup(rec.pix);
-  await say(ADMIN, 'Admin', '!jogo Quinta limite 10 valor 25');
-  await say('5511900000011', 'João', 'vou');
-  await say(ADMIN, 'Admin', '!cobrar');
-  assert.equal(rec.calls.length, 1);
-
-  const fresh = await say('5511900000011', 'João', '!pix');
-  assert.equal(rec.calls.length, 1); // não regenerou: ainda vale
-  assert.match(dms(fresh)[0]!.text, /CODE-1-v1/);
-
-  db.prepare('UPDATE charges SET pix_issued_at = ?').run(Date.now() - 25 * 3_600_000); // venceu
-  const renewed = await say('5511900000011', 'João', '!pix');
-  assert.deepEqual(rec.calls[1], { id: 1, attempt: 2 });
-  assert.match(dms(renewed)[0]!.text, /CODE-1-v2/);
-  assert.equal((db.prepare('SELECT pix_attempt a FROM charges').get() as any).a, 2);
-});
-
-test('!pix: se o provedor falhar, não manda código morto e avisa', async () => {
-  const rec = recorder();
-  const { db, say } = setup(rec.pix);
-  await say(ADMIN, 'Admin', '!jogo Quinta valor 25');
-  await say('5511900000011', 'João', 'vou');
-  await say(ADMIN, 'Admin', '!cobrar');
-  db.prepare('UPDATE charges SET pix_issued_at = ?').run(Date.now() - 48 * 3_600_000);
-  rec.state.fail = true;
-  const r = await say('5511900000011', 'João', '!pix');
-  assert.equal(dms(r).length, 0);
-  assert.match(gtext(r), /não consegui gerar/);
-  assert.equal((db.prepare('SELECT pix_attempt a FROM charges').get() as any).a, 1); // nada mudou
-});
-
-test('Mercado Pago: regenerar usa nova chave de idempotência', async () => {
-  const keys: string[] = [];
-  const fetchFn = (async (_u: string, init: RequestInit) => {
-    keys.push((init.headers as Record<string, string>)['x-idempotency-key']!);
-    return { ok: true, status: 201, json: async () => ({ point_of_interaction: { transaction_data: { qr_code: 'Q' } } }) } as Response;
-  }) as typeof fetch;
-  const mp = new MercadoPagoPix({ accessToken: 't', notificationUrl: 'https://x/w', payerEmail: 'p@x', fetchFn });
-  await mp.createCharge({ id: 7, amountCents: 100, description: 'x' });
-  await mp.createCharge({ id: 7, amountCents: 100, description: 'x', attempt: 2 });
-  assert.deepEqual(keys, ['turma-charge-7-1', 'turma-charge-7-2']);
-});
-
-test('migração: banco antigo (sem colunas novas) é atualizado ao abrir', async () => {
-  const { mkdtempSync } = await import('node:fs');
-  const { tmpdir } = await import('node:os');
-  const { join } = await import('node:path');
-  const { DatabaseSync } = await import('node:sqlite');
-  const path = join(mkdtempSync(join(tmpdir(), 'turma-')), 'old.db');
-  const old = new DatabaseSync(path);
-  old.exec(`CREATE TABLE members (id INTEGER PRIMARY KEY, phone TEXT UNIQUE, name TEXT, kind TEXT DEFAULT 'avulso', active INTEGER DEFAULT 1, is_admin INTEGER DEFAULT 0);
-    CREATE TABLE charges (id INTEGER PRIMARY KEY, member_id INTEGER, kind TEXT, ref TEXT, description TEXT, amount_cents INTEGER, status TEXT DEFAULT 'pending', pix_code TEXT, created_at INTEGER, paid_at INTEGER, UNIQUE(member_id, kind, ref));`);
-  old.close();
-  const db: DB = openDb(path);
-  const cols = (db.prepare('PRAGMA table_info(charges)').all() as unknown as { name: string }[]).map((c) => c.name);
-  assert.ok(cols.includes('pix_attempt') && cols.includes('pix_issued_at'));
-});
 
 // ───────── parser de agenda ─────────
 test('parseSchedule: formatos válidos e erros', () => {
@@ -163,45 +74,49 @@ test('agendar depois do horário de hoje não dispara na hora', () => {
   assert.equal(listJobs(db, G)[0]!.last_run, '2026-12-14');
 });
 
-test('mensalidade no dia 5: cobra mensalistas por DM e resume no grupo', async () => {
+test('mensalidade no dia 5: lança o mês da execução e resume no grupo (sem privado)', async () => {
   const { db, cfg, say } = setup();
-  await say(ADMIN, 'Admin', '!membro Maria 5511900000012 mensalista');
-  await say(ADMIN, 'Admin', '!agendar dia 5 10:00 mensalidade valor 80');
+  await say(ADMIN, 'Admin', '!membro Maria 5511900000012');
+  await say(ADMIN, 'Admin', '!agendar dia 5 10:00 mensalidade valor 20');
   const out = await runDueJobs(db, cfg, at('2026-12-05T13:00:00Z'));
   assert.equal(out.length, 1);
-  assert.match(gtext(out[0]!.replies), /Mensalidade 20\d\d-\d\d.*1 mensalista/);
-  assert.equal(dms(out[0]!.replies)[0]!.to, '5511900000012');
-  assert.match(dms(out[0]!.replies)[0]!.text, /R\$ 80,00/);
+  assert.match(gtext(out[0]!.replies), /Mensalidade 12\/2026 \(R\$ 20,00\) lançada para 2 mensalista/);
+  assert.match(gtext(out[0]!.replies), /turmadabola@gmail.com/);
+  assert.ok(out[0]!.replies.every((r) => r.to === 'group'));
+  const maria = d.findMembers(db, 'Maria')[0]!;
+  assert.deepEqual(d.pendingCharges(db, maria.id).map((c) => c.ref), ['2026-12']);
 });
 
-test('lembrar: mostra vagas e quem ainda não respondeu; quieto sem jogo', async () => {
+test('lembrar: mostra vagas e mensalistas que ainda não responderam; quieto sem jogo', async () => {
   const { db, say } = setup();
   assert.deepEqual(remind(db, G), []);
-  await say(ADMIN, 'Admin', '!membro Pedro 5511900000013 avulso');
-  await say(ADMIN, 'Admin', '!membro Ana 5511900000014 avulso');
+  await say(ADMIN, 'Admin', '!membro Pedro 5511900000013');
+  await say(ADMIN, 'Admin', '!membro Ana 5511900000014');
   await say(ADMIN, 'Admin', '!jogo Quinta limite 4');
   await say('5511900000011', 'João', 'vou');
+  await say('5511900000011', 'João', '!convidado Beto Lima');
+  await say(ADMIN, 'Admin', '!inativo Ana');
   const t = gtext(remind(db, G));
-  assert.match(t, /1\/4 confirmados · faltam 3 vaga/);
+  assert.match(t, /2\/4 confirmados · faltam 2 vaga/);
   assert.match(t, /Ainda sem resposta: .*Pedro/);
-  assert.match(t, /Ainda sem resposta: .*Ana/);
-  assert.doesNotMatch(t, /sem resposta:.*João/);
+  assert.doesNotMatch(t, /sem resposta:.*(João|Ana|Beto)/);
 });
 
-test('devedores: DM com Pix para cada pendente (regenerando vencidos) e resumo no grupo', async () => {
-  const rec = recorder();
-  const { db, cfg, say } = setup(rec.pix);
-  assert.deepEqual(await dunning(db, cfg), []); // ninguém devendo → silencioso
-  await say(ADMIN, 'Admin', '!jogo Quinta valor 25');
-  await say('5511900000011', 'João', 'vou');
-  await say('5511900000012', 'Maria', 'vou');
-  await say(ADMIN, 'Admin', '!cobrar');
-  db.prepare("UPDATE charges SET pix_issued_at = ? WHERE member_id = (SELECT id FROM members WHERE phone = '5511900000011')").run(Date.now() - 30 * 3_600_000); // só a do João venceu
-  const r = await dunning(db, cfg);
-  assert.match(gtext(r), /2 pessoa\(s\).*R\$ 50,00/);
-  assert.equal(dms(r).length, 2);
-  assert.match(dms(r).find((x) => x.to === '5511900000011')!.text, /v2/); // regenerado
-  assert.match(dms(r).find((x) => x.to === '5511900000012')!.text, /v1/); // ainda valia
+test('devedores: lembrete no grupo com cada pendente, os meses e a chave; quieto sem devedor', async () => {
+  const { db, cfg, say } = setup();
+  assert.deepEqual(dunning(db, cfg), []);
+  await say('5511900000011', 'João', 'oi');
+  await say('5511900000012', 'Maria', 'oi');
+  await say(ADMIN, 'Admin', '!mensalidade valor 20 mes 02/2026');
+  await say(ADMIN, 'Admin', '!mensalidade valor 20 mes 03/2026');
+  await say(ADMIN, 'Admin', '!pagou Maria 40');
+  await say(ADMIN, 'Admin', '!pagou Admin 40');
+  const r = dunning(db, cfg);
+  assert.equal(r.length, 1);
+  assert.equal(r[0]!.to, 'group');
+  assert.match(r[0]!.text, /João: R\$ 40,00 \(02\/2026, 03\/2026\)/);
+  assert.doesNotMatch(r[0]!.text, /Maria/);
+  assert.match(r[0]!.text, /Pix: \*turmadabola@gmail.com\*/);
 });
 
 test('permissões e gerenciamento da agenda', async () => {
@@ -214,4 +129,42 @@ test('permissões e gerenciamento da agenda', async () => {
   assert.doesNotMatch(gtext(await say(ADMIN, 'Admin', '!agenda')), /#1 /);
   assert.match(gtext(await say(ADMIN, 'Admin', '!desagendar 99')), /Não achei/);
   assert.equal(listJobs(db, G).length, 1);
+});
+
+test('migração: banco da versão com Mercado Pago é atualizado sem perder dados', async () => {
+  const { mkdtempSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { DatabaseSync } = await import('node:sqlite');
+  const path = join(mkdtempSync(join(tmpdir(), 'turma-')), 'old.db');
+  const old = new DatabaseSync(path);
+  old.exec(`
+    CREATE TABLE members (id INTEGER PRIMARY KEY, phone TEXT NOT NULL UNIQUE, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'avulso' CHECK (kind IN ('mensalista','avulso')), active INTEGER NOT NULL DEFAULT 1, is_admin INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE events (id INTEGER PRIMARY KEY, group_id TEXT NOT NULL, title TEXT NOT NULL, capacity INTEGER NOT NULL, price_cents INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed','canceled')), created_at INTEGER NOT NULL);
+    CREATE TABLE rsvps (id INTEGER PRIMARY KEY, event_id INTEGER NOT NULL REFERENCES events(id), member_id INTEGER NOT NULL REFERENCES members(id), status TEXT NOT NULL CHECK (status IN ('in','wait','out')), ts INTEGER NOT NULL, UNIQUE (event_id, member_id));
+    CREATE TABLE charges (id INTEGER PRIMARY KEY, member_id INTEGER NOT NULL REFERENCES members(id), kind TEXT NOT NULL, ref TEXT NOT NULL, description TEXT NOT NULL, amount_cents INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','paid','canceled')), pix_code TEXT, provider_ref TEXT, canceled_at INTEGER, pix_attempt INTEGER NOT NULL DEFAULT 1, pix_issued_at INTEGER, created_at INTEGER NOT NULL, paid_at INTEGER, UNIQUE (member_id, kind, ref));
+    CREATE TABLE ledger (id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('in','out')), amount_cents INTEGER NOT NULL, description TEXT NOT NULL, member_id INTEGER REFERENCES members(id), charge_id INTEGER REFERENCES charges(id), created_at INTEGER NOT NULL);
+    INSERT INTO members VALUES (1, '5511900000011', 'João', 'avulso', 1, 0), (2, '5511900000012', 'Maria', 'mensalista', 1, 0);
+    INSERT INTO events VALUES (1, 'g1', 'Quinta', 14, 2500, 'open', 1773000000000);
+    INSERT INTO rsvps VALUES (1, 1, 1, 'in', 1773000000000);
+    INSERT INTO charges VALUES (1, 2, 'mensal', '2026-02', 'Mensalidade 2026-02', 8000, 'paid', 'X', NULL, NULL, 1, NULL, 1773000000000, 1773000000000),
+                               (2, 2, 'mensal', '2026-03', 'Mensalidade 2026-03', 8000, 'pending', 'X', NULL, NULL, 1, NULL, 1773000000000, NULL);
+    INSERT INTO ledger VALUES (1, 'in', 8000, 'Mensalidade 2026-02', 2, 1, 1773000000000), (2, 'out', 12000, 'Compra: bola', NULL, NULL, 1773000000000);
+  `);
+  old.close();
+  const db: DB = openDb(path);
+  assert.equal(d.memberById(db, 1).kind, 'mensalista'); // avulso -> mensalista
+  assert.ok(d.openEvent(db, 'g1')?.game_date?.startsWith('2026-03'));
+  assert.equal(d.rsvpList(db, 1).confirmed.length, 1);
+  assert.deepEqual(d.pendingCharges(db, 2).map((c) => [c.ref, c.due, c.remaining]), [['2026-03', '2026-03-01', 8000]]);
+  assert.equal(d.chargeById(db, 1)!.status, 'paid');
+  assert.equal(d.balance(db), -4000);
+  const l = d.recentEntries(db);
+  assert.equal(l.find((e) => e.id === 1)!.category, 'mensalidade');
+  assert.equal(l.find((e) => e.id === 2)!.category, 'outros');
+  assert.ok(l.every((e) => /^\d{4}-\d{2}-\d{2}$/.test(e.occurred_on)));
+  assert.ok(d.listCategories(db).length >= 7);
+  // abrir de novo não muda nada
+  db.close();
+  assert.equal(d.balance(openDb(path)), -4000);
 });

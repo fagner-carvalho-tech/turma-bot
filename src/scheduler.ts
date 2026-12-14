@@ -1,8 +1,8 @@
 import type { DB } from './db.ts';
-import { handle, freshPixDms, type Config, type Reply } from './commands.ts';
+import { handle, type Config, type Reply } from './commands.ts';
 import * as d from './domain.ts';
 import { takeDueJobs, DEFAULT_TZ, type Job } from './schedule.ts';
-import { firstName, fmtMoney } from './util.ts';
+import { firstName, fmtMoney, fmtMonth } from './util.ts';
 
 export interface JobOutput { groupId: string; job: Job; replies: Reply[] }
 
@@ -13,9 +13,10 @@ export interface JobOutput { groupId: string; job: Job; replies: Reply[] }
  */
 export async function runDueJobs(db: DB, cfg: Config, now = new Date()): Promise<JobOutput[]> {
   const out: JobOutput[] = [];
+  const at = { ...cfg, now: () => now };
   for (const job of takeDueJobs(db, cfg.tz ?? DEFAULT_TZ, now)) {
     try {
-      const replies = await execute(db, cfg, job);
+      const replies = await execute(db, at, job);
       if (replies.length) out.push({ groupId: job.group_id, job, replies });
     } catch (e) {
       console.error(`[agenda] job #${job.id} (${job.kind}) falhou`, e);
@@ -45,14 +46,13 @@ async function asAdmin(db: DB, cfg: Config, job: Job, text: string): Promise<Rep
   return handle(db, { groupId: job.group_id, senderPhone: admin, senderName: known?.name ?? 'Admin', text }, cfg);
 }
 
-/** Lembrete de presença: vagas restantes + quem (já cadastrado) ainda não respondeu. Quieto se não há jogo. */
+/** Lembrete de presença: vagas restantes + mensalistas que ainda não responderam. Quieto se não há jogo. */
 export function remind(db: DB, groupId: string): Reply[] {
   const ev = d.openEvent(db, groupId);
   if (!ev) return [];
   const l = d.rsvpList(db, ev.id);
   const answered = new Set([...l.confirmed, ...l.waiting, ...l.out].map((m) => m.id));
-  const silent = (db.prepare('SELECT * FROM members WHERE active = 1').all() as unknown as d.Member[])
-    .filter((m) => !answered.has(m.id));
+  const silent = d.activeMensalistas(db).filter((m) => !answered.has(m.id));
   const free = Math.max(0, ev.capacity - l.confirmed.length);
   const lines = [`⏰ *${ev.title}* — ${l.confirmed.length}/${ev.capacity} confirmados · ${free ? `faltam ${free} vaga(s)` : 'lista cheia'}`];
   if (silent.length) lines.push(`Ainda sem resposta: ${silent.map((m) => firstName(m.name)).join(', ')}`);
@@ -60,21 +60,15 @@ export function remind(db: DB, groupId: string): Reply[] {
   return [{ to: 'group', text: lines.join('\n') }];
 }
 
-/** Cobrança de pendentes: cada devedor recebe o Pix (regenerado se vencido) no privado; o grupo só vê o resumo. */
-export async function dunning(db: DB, cfg: Config): Promise<Reply[]> {
-  const debtors = d.debtors(db);
-  if (!debtors.length) return [];
-  const replies: Reply[] = [];
-  let ok = 0;
-  let total = 0;
-  for (const x of debtors) {
-    const m = d.memberById(db, x.member_id);
-    const { sent } = await freshPixDms(db, cfg, m, d.pendingCharges(db, m.id));
-    if (sent.length) { ok++; total += x.total; replies.push(...sent); }
+/** Lembrete de pagamento no grupo: quem deve, o quê, e a chave Pix. Quieto se ninguém deve. */
+export function dunning(db: DB, cfg: Config): Reply[] {
+  const ds = d.debtors(db);
+  if (!ds.length) return [];
+  const lines = ['💸 *Lembrete de pagamento*'];
+  for (const x of ds) {
+    lines.push(`• ${x.name}: ${fmtMoney(x.total)} (${x.charges.map((c) => (c.kind === 'mensal' ? fmtMonth(c.ref) : c.description)).join(', ')})`);
   }
-  const head: Reply = {
-    to: 'group',
-    text: `💸 Lembrete de pagamento: mandei o Pix no privado para ${ok} pessoa(s) com pendência (${fmtMoney(total)} no total). Quem já pagou, desconsidere.`,
-  };
-  return ok ? [head, ...replies] : [];
+  lines.push(cfg.pixKey ? `Pix: *${cfg.pixKey}*. Mande o comprovante aqui no grupo.` : 'Mande o comprovante do Pix aqui no grupo.');
+  lines.push('Quem já pagou, desconsidere.');
+  return [{ to: 'group', text: lines.join('\n') }];
 }

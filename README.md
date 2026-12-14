@@ -1,80 +1,91 @@
 # Turma Bot — assessor de WhatsApp para a turma de futebol
 
-Bot de grupo: confirmação de presença com fila de espera, cobrança por Pix, mensalidade,
-caixa e rateio de compras. Protótipo funcional com simulador do grupo.
+Bot de grupo: confirmação de presença com fila de espera, convidados, mensalidade por mês/ano,
+baixa automática lendo o **comprovante do Pix** mandado no grupo, e fluxo de caixa com categorias.
+Sem custo por pagamento: todo mundo paga na chave Pix fixa da turma, como já é hoje.
 
 ## Stack
-TypeScript · Node 22 (`node:sqlite`, sem dependência nativa) · Fastify · SQLite · Evolution API (WhatsApp) · Pix via Mercado Pago (ou mock em dev).
+TypeScript · Node 22 (`node:sqlite`, sem dependência nativa) · Fastify · SQLite · Evolution API (WhatsApp) ·
+leitura de comprovante local e gratuita: `unpdf` (texto do PDF) e `tesseract.js` (OCR de imagem, dicionário em português já incluso).
 
-> **Passo a passo completo (local → Mercado Pago → WhatsApp → produção): [docs/ROTEIRO.md](docs/ROTEIRO.md)**
+> **Passo a passo completo (local → WhatsApp → produção): [docs/ROTEIRO.md](docs/ROTEIRO.md)**
 
 ## Rodar o protótipo
 ```bash
-npm install
-npm run dev          # http://localhost:3000/sim  (simulador do grupo)
-npm test             # 32 testes (fluxo do grupo, Mercado Pago com fetch simulado, Pix vencido, agendador)
-npm run typecheck
+yarn install
+yarn dev             # http://localhost:3000/sim  (simulador do grupo)
+yarn test            # 41 testes
+yarn typecheck
 ```
-No simulador: escolha "Você (admin)" e mande `!jogo Quinta 20h limite 3 valor 25`; depois
-troque de usuário e mande `vou`. Para ver a agenda funcionando, use o card "Agendador" do simulador: ele roda os agendamentos "como se" fosse o horário escolhido. O 4º vai para a espera; quando alguém sai, o 1º da espera é promovido.
+No simulador: escolha "Você (admin)" e mande `!mensalidade valor 20`; troque para "Maria" e anexe (📎) a foto
+ou o PDF de um comprovante de Pix. O bot lê o valor e a data e dá baixa nas mensalidades mais antigas.
+
+## Como funciona
+**Pessoas**
+- **Mensalista**: quem está no grupo. Qualquer um que fala no grupo é cadastrado como mensalista. Paga a mensalidade.
+- **Convidado**: não está no grupo. Qualquer pessoa coloca com `!convidado Pedro Souza [telefone]`
+  (nome + sobrenome ou apelido; nome igual ao de um mensalista é recusado). Não gera cobrança.
+  Se pagar alguma coisa, o admin lança com `!entrada ... convidados ...`.
+
+**Mensalidade**
+1. `!mensalidade valor 20 [mes 03/2026]` cria a pendência "Mensalidade 03/2026" de cada mensalista ativo (uma por mês/ano).
+2. A pessoa paga na chave Pix da turma (`PIX_CHAVE`) e manda o comprovante **no grupo**.
+3. O bot lê o comprovante e quita **as mensalidades mais antigas primeiro**: R$ 60 com mensalidade de R$ 20 quita 3 meses.
+   Se sobrar, vira **crédito** e abate o próximo mês sozinho; se faltar, fica parcial.
+4. O bot recusa comprovante repetido (mesmo arquivo ou mesmo ID de transação), Pix para outra chave/nome,
+   ou data fora do normal: nesses casos pede para o admin conferir. Foto que não é comprovante é ignorada.
+5. Legenda com o nome de uma categoria (ex.: `confraternizacao`) lança naquela categoria em vez de mensalidade.
+6. Dinheiro em espécie ou comprovante ilegível: `!pagou Maria 60 dinheiro 05/03` (mesma regra dos mais antigos primeiro).
+
+**Caixa**: cada lançamento tem valor, categoria, descrição, **data do fato** e forma (Pix ou dinheiro).
+Categorias iniciais: entradas `mensalidade, convidados`; saídas `aluguel, equipamentos, arbitragem`; ambas `confraternizacao, outros`.
 
 ## Comandos
 | Quem | Comando |
 |---|---|
-| Todos | `!pendencias` (as suas) · `vou` / `não vou` (sem prefixo, só quando há jogo aberto) · `!lista` · `!pix` · `!devendo` · `!caixa` · `!ajuda` · "paguei" (avisa o admin) |
-| Admin (agenda) | `!agendar seg 09:00 convocar Quinta 20h limite 14 valor 25` · `!agendar qui 18:00 lembrar` · `!agendar dia 5 10:00 mensalidade valor 80` · `!agendar sex 12:00 devedores` · `!agenda` · `!desagendar <n>` |
-| Admin (cancelar) | `!cancelar [motivo]` (cancela o jogo aberto + cobranças pendentes dele, e o Pix no Mercado Pago) · `!pendencias <nome>` (lista com #id) · `!cancelarcobranca #id` (uma) · `!cancelarcobranca <nome>` (todas pendentes da pessoa; alias `!perdoar`) |
-| Admin | `!jogo <título> limite 14 valor 25` · `!fechar` · `!cobrar` (avulsos confirmados) · `!mensalidade valor 80` · `!pagou <nome>` · `!compra <item> <valor>` (rateia entre confirmados) · `!membro <nome> <telefone> mensalista\|avulso` · `!tipo <nome> mensalista\|avulso` |
+| Todos | `vou` / `não vou` · `!lista` · `!convidado Nome Sobrenome [telefone]` · `!tirarconvidado Nome` (quem convidou ou admin) · `!pendencias` · `!devendo` · `!chave` · `!caixa` · `!extrato [03/2026 \| 2026]` · `!lancamentos [n]` · `!categorias` · `!ajuda` · comprovante (foto/PDF) no grupo |
+| Admin (jogo) | `!jogo Quinta 12/03 limite 14` (sem data: usa o dia da semana do título ou hoje) · `!fechar` · `!cancelar [motivo]` |
+| Admin (mensalidade) | `!mensalidade valor 20 [mes 03/2026]` · `!pagou Maria 60 [dinheiro] [05/03]` · `!pagou Maria` (tudo que deve) · `!pagou #id` · `!pendencias <nome>` · `!cancelarcobranca #id \| <nome>` (perdoar; o que já foi pago vira crédito) |
+| Admin (caixa) | `!entrada 20,00 convidados avulso de Pedro Souza [05/03] [dinheiro]` · `!saida 120,00 equipamentos bola nova [10/03] [dinheiro]` · `!apagarlancamento #id` (se era pagamento de mensalidade, os meses voltam a ficar pendentes) · `!categoria nova <nome> entrada\|saida\|ambos` |
+| Admin (pessoas) | `!membro <nome> <telefone> [convidado]` · `!tipo <nome> mensalista\|convidado` · `!inativo <nome>` / `!ativo <nome>` (inativo não recebe mensalidade nem lembrete) |
+| Admin (agenda) | `!agendar seg 09:00 convocar Quinta 20h limite 14` · `!agendar qui 18:00 lembrar` · `!agendar dia 5 10:00 mensalidade valor 20` · `!agendar sex 12:00 devedores` · `!agenda` · `!desagendar <n>` |
 
 ### Agendador
-Dias: `seg…dom` (semanal) ou `dia 1..28` (mensal). Ações: **convocar** (abre o jogo, igual ao `!jogo`), **lembrar** (vagas restantes + quem ainda não respondeu), **mensalidade** (igual ao `!mensalidade`), **devedores** (manda o Pix no privado de cada pendente e resume no grupo). O relógio interno confere a cada minuto no fuso `TZ_BOT`; cada agendamento roda **no máximo 1x por dia** e, se o bot estiver fora do ar na hora marcada, ainda dispara até 2h depois. Lembrete e cobrança ficam em silêncio quando não há nada a dizer (sem jogo aberto / sem devedores).
+Dias: `seg…dom` (semanal) ou `dia 1..28` (mensal). Ações: **convocar** (igual ao `!jogo`), **lembrar** (vagas + mensalistas que
+ainda não responderam), **mensalidade** (igual ao `!mensalidade`, mês da execução), **devedores** (lista no grupo quem deve, os meses e a chave Pix).
+Cada agendamento roda no máximo 1x por dia; se o bot estiver fora do ar na hora, ainda dispara até 2h depois.
 
-### Pix vencido
-`!pix` e a cobrança de devedores regeneram o código quando ele passou da validade assumida (`PIX_TTL_HOURS`, padrão 24h): a mesma cobrança ganha um Pix novo (`attempt+1`, nova chave de idempotência no Mercado Pago) e o antigo deixa de ser reenviado. Se o provedor estiver fora do ar, o bot avisa em vez de mandar um código morto.
-
-Cobranças e códigos Pix vão por **DM** (ninguém é exposto no grupo). O bot só responde a
-comandos, a "vou/não vou" e a "paguei"; o resto do papo do grupo ele ignora.
+O bot não manda mensagem no privado de ninguém: tudo acontece no grupo. Fora de comandos, "vou/não vou", "paguei" e comprovantes, ele fica quieto.
 
 ## Arquitetura
 ```
 WhatsApp ⇄ Evolution API ──webhook──▶ /webhook/evolution ─▶ commands.handle() ─▶ domain.ts ─▶ SQLite
                          ◀──sendText── whatsapp.sendReplies (pausa aleatória 1,2–3s)
-Mercado Pago ──webhook──▶ /webhook/mercadopago ─▶ valida x-signature ─▶ GET /v1/payments/{id}
-                                                    ─▶ confere status+valor ─▶ markPaid() (idempotente) ─▶ caixa + aviso no grupo
+foto/PDF ─▶ whatsapp.evolutionMediaLoader ─▶ receipt.readReceiptText (unpdf | tesseract) ─▶ receipt.parseReceipt ─▶ registerPayment
 ```
-- `src/commands.ts` — interpreta mensagens e devolve `Reply[]` (`to: 'group'` ou telefone de DM).
-- `src/domain.ts` — regras (RSVP, cobranças, caixa). Sem nada de WhatsApp aqui.
-- `src/whatsapp.ts` — único arquivo que conhece a Evolution API (trocar por WAHA/Baileys = mexer só nele).
-- `src/pix.ts` — interface `PixProvider` + `MockPix` (dev).
-- `src/mercadopago.ts` — `MercadoPagoPix` (cria o Pix), validação do `x-signature` e baixa automática.
-- `src/llm.ts` — gancho para IA (não implementado).
+- `src/commands.ts` — interpreta mensagens e comprovantes e devolve `Reply[]`.
+- `src/domain.ts` — regras: presença, convidados, mensalidades, distribuição do pagamento, crédito, caixa, categorias.
+- `src/receipt.ts` — extrai texto (PDF/OCR) e acha valor, data, ID da transação (E2E) e destinatário.
+- `src/whatsapp.ts` — único arquivo que conhece a Evolution API.
+- `src/db.ts` — esquema SQLite e migração automática dos bancos da versão anterior (com Mercado Pago).
 
-## O que NÃO está pronto (próximos passos)
-1. **Testar o Mercado Pago de ponta a ponta** com credenciais de teste (ver abaixo): a integração segue a documentação e está coberta por testes com API simulada, mas nunca falou com a API real.
-2. **Conferir o payload da Evolution** com uma mensagem real (ver aviso em `whatsapp.ts`; participante pode vir como `@lid`).
-3. **IA** em `llm.ts` para frases livres ("@assessor coloca o Pedro como mensalista").
-4. Painel web do admin (hoje a administração é pelo próprio grupo).
-5. Migrar SQLite → Postgres se a turma crescer (SQL é simples; troca em `db.ts`).
-
-## Mercado Pago (Pix)
-1. Em *Suas integrações* (mercadopago.com.br/developers) crie uma aplicação com **Checkout API / pagamentos online**.
-2. Copie o **Access Token** → `MP_ACCESS_TOKEN`. Comece pelas credenciais de **teste**.
-3. Aba **Webhooks**: URL de produção `https://SEU_DOMINIO/webhook/mercadopago`, evento **Pagamentos**; copie a **assinatura secreta** → `MP_WEBHOOK_SECRET`.
-4. `.env`: `PIX_PROVIDER=mercadopago`, `MP_PAYER_EMAIL`, `PUBLIC_URL`, `DOMAIN`.
-5. Fluxo: `!cobrar` → o bot cria um pagamento Pix por membro (`external_reference` = id da cobrança, `X-Idempotency-Key` estável) e manda o copia-e-cola no privado → quando o Pix cai, o MP chama o webhook → o bot **busca o pagamento na API do MP** (não confia no corpo da notificação), confere `approved` + valor, dá baixa e avisa no grupo.
-6. Segurança: assinatura HMAC-SHA256 validada com comparação em tempo constante; só `/webhook/mercadopago` é exposto (Caddy); a rota de simulação `/webhook/pix` não existe fora do modo mock.
-
-Pontos de atenção: o MP exige e-mail do pagador (usamos um fixo); a validade real do código no Mercado Pago deve bater com `PIX_TTL_HOURS` (se o MP expirar antes do que você configurou, o bot pode reenviar um código já vencido: confirme o prazo na sua conta ou defina `MP_PIX_EXPIRATION_DAYS` e teste); taxas do MP para Pix recebido são suas — confira a tarifa na sua conta.
+## Limites conhecidos
+- O bot **lê** o comprovante, mas não consulta o banco: um print editado passaria. As proteções (ID repetido, destinatário, data)
+  pegam os casos comuns; confira o extrato da conta de vez em quando.
+- O OCR acerta bem valor e data em prints nítidos, mas pode errar caracteres do ID da transação. Comprovante em PDF é lido sem erro.
+- Quem paga é quem mandou o comprovante (não o nome escrito nele). Se alguém pagar por outra pessoa, o admin corrige com `!apagarlancamento` + `!pagou`.
+- **Conferir o payload da Evolution** com uma mensagem real, inclusive de foto e PDF (ver `whatsapp.ts`).
 
 ## Produção (Magalu Cloud ou outra VPS, 2 GB RAM)
-1. `cp .env.example .env` e preencha (`GROUP_JID`, tokens, senhas).
-2. `docker compose up -d`.
+1. `cp .env.example .env` e preencha (`GROUP_JID`, `PIX_CHAVE`, `PIX_RECEBEDOR`, tokens, senhas).
+2. `docker compose up -d --build`.
 3. Acesse a Evolution por túnel SSH (`ssh -L 8080:localhost:8080 ...`), crie a instância e escaneie o QR code com o **chip dedicado**.
-4. Aponte o DNS de `DOMAIN` para a VM e libere as portas 80/443.
-5. Adicione o chip ao grupo e descubra o `GROUP_JID` olhando o log do webhook.
-6. Backup do volume `botdata` (é o único dado insubstituível).
+4. Adicione o chip ao grupo e descubra o `GROUP_JID` olhando o log do webhook.
+5. Backup do volume `botdata` (é o único dado insubstituível).
+
+Nenhuma porta precisa ficar aberta para a internet além do SSH: não há mais webhook de pagamento.
 
 ## Cuidados contra banimento
 Chip exclusivo e "aquecido" por alguns dias antes de conectar · só reagir ao grupo da turma (`GROUP_JID`) ·
 sem mensagens em massa nem DM para quem não salvou o número · poucas mensagens, com pausa entre elas ·
-nunca usar um número pessoal. Mesmo assim o risco existe: use ferramenta não oficial é violação dos termos do WhatsApp.
+nunca usar um número pessoal. Mesmo assim o risco existe: usar ferramenta não oficial é violação dos termos do WhatsApp.
