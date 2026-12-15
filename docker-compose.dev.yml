@@ -2,7 +2,8 @@
 # A Evolution chama o bot no host via host.docker.internal.
 services:
   evolution:
-    image: ${EVOLUTION_IMAGE:-atendai/evolution-api:latest}   # confira o nome/versão na doc da Evolution
+    build: ./docker/evolution      # Evolution 2.3.8 + correção do QR code (ver docker/evolution/)
+    image: turma-evolution:2.3.8-qr
     environment:
       SERVER_URL: http://localhost:8080
       AUTHENTICATION_API_KEY: ${EVOLUTION_APIKEY}

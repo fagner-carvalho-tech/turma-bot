@@ -6,11 +6,17 @@ import { onlyDigits } from './util.ts';
  * trocar de ferramenta (WAHA, Baileys direto) ou de número não mexa no resto.
  *
  * ATENÇÃO: o formato do payload varia por versão. Confira com uma mensagem real
- * (LOG_WEBHOOK=true no primeiro teste). Em versões recentes o participante do grupo pode
- * vir como "@lid" em vez do telefone; nesse caso procure o campo com o número
- * (ex.: key.participantAlt / senderPn) e ajuste parseEvolution().
+ * (LOG_WEBHOOK=true no primeiro teste). Conferido com texto na Evolution 2.3.8: o participante
+ * do grupo vem como "@lid" (id interno do WhatsApp) e o telefone em key.participantAlt.
  */
 export interface EvolutionCfg { url: string; apikey: string; instance: string }
+
+/** Telefone de quem mandou: o endereço "@s.whatsapp.net", venha ele em participant ou participantAlt. */
+function senderPhone(key: any): string {
+  const ids = [key.participant, key.participantAlt, key.senderPn].filter((x): x is string => typeof x === 'string' && !!x);
+  const jid = ids.find((x) => x.endsWith('@s.whatsapp.net')) ?? ids[0] ?? '';
+  return onlyDigits(jid.split('@')[0]!.split(':')[0]!); // "5511...:12@" = aparelho 12 da mesma pessoa
+}
 
 /** Baixa o arquivo de uma mensagem (imagem/PDF). Recebe o `data` do webhook. */
 export type MediaLoader = (data: any) => Promise<Uint8Array>;
@@ -22,7 +28,6 @@ export function parseEvolution(body: any, loadMedia?: MediaLoader): Incoming | n
   if (!key || key.fromMe) return null; // ignora as próprias mensagens do bot
   const jid: string = key.remoteJid ?? '';
   if (!jid.endsWith('@g.us')) return null; // só grupos
-  const sender: string = key.participant ?? '';
   const m = data.message ?? {};
 
   // Comprovante: foto, ou PDF (às vezes vem dentro de documentWithCaptionMessage).
@@ -35,7 +40,7 @@ export function parseEvolution(body: any, loadMedia?: MediaLoader): Incoming | n
     attachment = { mimetype: media.mimetype ?? (m.imageMessage ? 'image/jpeg' : 'application/pdf'), load: () => loadMedia(data) };
   }
   if (!text && !attachment) return null;
-  return { groupId: jid, senderPhone: onlyDigits(sender.split('@')[0] ?? ''), senderName: data.pushName ?? '', text, attachment };
+  return { groupId: jid, senderPhone: senderPhone(key), senderName: data.pushName ?? '', text, attachment };
 }
 
 /**

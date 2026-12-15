@@ -6,6 +6,7 @@ import {
 } from './util.ts';
 import { parseReceipt, sha256 } from './receipt.ts';
 import { llmFallback } from './llm.ts';
+import { helpText } from './help.ts';
 import { parseSchedule, addJob, listJobs, removeJob, describeJob } from './schedule.ts';
 
 /** Anexo (imagem ou PDF) mandado no grupo. O conteúdo só é baixado se for preciso. */
@@ -189,7 +190,7 @@ async function runCommand(ctx: Ctx, body: string): Promise<Reply[]> {
 
   switch (cmd) {
     case 'ajuda': case 'help': case 'comandos':
-      return [group(HELP)];
+      return [group(helpText(args, ctx.admin))];
 
     // ── jogo ──
     case 'jogo': case 'novojogo': {
@@ -558,12 +559,3 @@ function renderList(db: DB, ev: d.GameEvent): string {
   if (l.out.length) lines.push(`❌ Fora: ${l.out.map((m) => firstName(m.name)).join(', ')}`);
   return lines.join('\n');
 }
-
-const HELP = `*Comandos*
-Todos: vou · não vou · !lista · !convidado Nome Sobrenome · !tirarconvidado Nome · !pendencias · !devendo · !chave · !caixa · !extrato [03/2026] · !lancamentos · !categorias
-Pagar: Pix na chave da turma e mande o comprovante (foto ou PDF) aqui no grupo. Legenda com uma categoria (ex.: confraternizacao) lança nela em vez da mensalidade.
-Admin (jogo): !jogo Quinta 12/03 limite 14 · !fechar · !cancelar [motivo]
-Admin (mensalidade): !mensalidade valor 20 [mes 03/2026] · !pagou Maria 60 [dinheiro] [05/03] · !pagou #id · !pendencias <nome> · !cancelarcobranca #id | <nome>
-Admin (caixa): !entrada 20,00 convidados descrição [data] [dinheiro] · !saida 120,00 equipamentos descrição [data] [dinheiro] · !apagarlancamento #id · !categoria nova <nome> entrada|saida|ambos
-Admin (pessoas): !membro <nome> <telefone> [convidado] · !tipo <nome> mensalista|convidado · !inativo <nome> · !ativo <nome>
-Agenda (admin): !agendar seg 09:00 convocar Quinta 20h limite 14 · !agenda · !desagendar <n> (ações: convocar, lembrar, mensalidade, devedores)`;
