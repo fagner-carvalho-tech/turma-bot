@@ -24,7 +24,7 @@ Não há mais Mercado Pago: todo mundo paga na chave Pix da turma e manda o comp
 ```bash
 cp .env.example .env          # preencha PIX_CHAVE e PIX_RECEBEDOR com os dados reais da chave da turma
 yarn install
-yarn test                     # esperado: 41 pass, 0 fail
+yarn test                     # esperado: 43 pass, 0 fail
 yarn dev                      # abre em http://localhost:3000/sim
 ```
 > `yarn dev` e `yarn start` já carregam o `.env` da pasta (se existir).
@@ -58,10 +58,10 @@ anote o banco e o formato: o ajuste é em `parseReceipt()` (`src/receipt.ts`).
 6. Crie um **grupo de teste** só com você, o chip do bot e um amigo. Não use o grupo da turma ainda.
 7. Mande `oi` no grupo. No log do bot aparece `payload Evolution`. Confira:
    - `data.key.remoteJid` termina em `@g.us` → esse é o **`GROUP_JID`**;
-   - `data.key.participant` traz o **telefone** de quem mandou (`5511...@s.whatsapp.net`).
-     Se vier `...@lid`, procure o campo com o número no mesmo payload (ex.: `participantAlt`, `senderPn`) e ajuste `parseEvolution()` em `src/whatsapp.ts`.
+   - o **telefone** de quem mandou é o que termina em `@s.whatsapp.net`: fica em `data.key.participantAlt`
+     (ou em `data.key.participant`). O `...@lid` é um id interno do WhatsApp: ignore. O campo `sender` é o número do **bot**.
 8. Coloque o `GROUP_JID` no `.env`, desligue `LOG_WEBHOOK` e reinicie o bot.
-9. Seu telefone (com DDI 55 + DDD, só dígitos, igual ao que aparece em `participant`) deve estar em `ADMIN_PHONES`.
+9. Seu telefone (com DDI 55 + DDD, só dígitos, igual ao que aparece no passo 7) deve estar em `ADMIN_PHONES`.
 10. No grupo de teste: `!jogo Teste limite 2`, `vou` (você e o amigo), `!lista`, `!mensalidade valor 1`.
 11. Mande no grupo uma **foto** e um **PDF** de comprovante. No log (`LOG_WEBHOOK=true`) confira que vêm como `imageMessage` / `documentMessage` (ou `documentWithCaptionMessage`). O bot baixa o arquivo pela Evolution (`/chat/getBase64FromMediaMessage`); se a sua versão já mandar o arquivo no webhook (`message.base64`), ele usa direto.
 
@@ -94,7 +94,7 @@ Se o bot não responder: veja se o webhook chega no log; confira `GROUP_JID`, `W
 ---
 
 ## Checklist de liberação
-- [ ] 41 testes passando
+- [ ] 43 testes passando
 - [ ] Comprovante real (foto e PDF) do banco da maioria da turma lido certo
 - [ ] `PIX_CHAVE` e `PIX_RECEBEDOR` preenchidos (o bot confere o destinatário)
 - [ ] `GROUP_JID` preenchido (o bot ignora outros grupos)

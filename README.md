@@ -14,7 +14,7 @@ leitura de comprovante local e gratuita: `unpdf` (texto do PDF) e `tesseract.js`
 ```bash
 yarn install
 yarn dev             # http://localhost:3000/sim  (simulador do grupo)
-yarn test            # 41 testes
+yarn test            # 43 testes
 yarn typecheck
 ```
 No simulador: escolha "Você (admin)" e mande `!mensalidade valor 20`; troque para "Maria" e anexe (📎) a foto
@@ -43,7 +43,7 @@ Categorias iniciais: entradas `mensalidade, convidados`; saídas `aluguel, equip
 ## Comandos
 | Quem | Comando |
 |---|---|
-| Todos | `vou` / `não vou` · `!lista` · `!convidado Nome Sobrenome [telefone]` · `!tirarconvidado Nome` (quem convidou ou admin) · `!pendencias` · `!devendo` · `!chave` · `!caixa` · `!extrato [03/2026 \| 2026]` · `!lancamentos [n]` · `!categorias` · `!ajuda` · comprovante (foto/PDF) no grupo |
+| Todos | `vou` / `não vou` · `!lista` · `!convidado Nome Sobrenome [telefone]` · `!tirarconvidado Nome` (quem convidou ou admin) · `!pendencias` · `!devendo` · `!chave` · `!caixa` · `!extrato [03/2026 \| 2026]` · `!lancamentos [n]` · `!categorias` · `!ajuda` (admin: `!ajuda admin`) · comprovante (foto/PDF) no grupo |
 | Admin (jogo) | `!jogo Quinta 12/03 limite 14` (sem data: usa o dia da semana do título ou hoje) · `!fechar` · `!cancelar [motivo]` |
 | Admin (mensalidade) | `!mensalidade valor 20 [mes 03/2026]` · `!pagou Maria 60 [dinheiro] [05/03]` · `!pagou Maria` (tudo que deve) · `!pagou #id` · `!pendencias <nome>` · `!cancelarcobranca #id \| <nome>` (perdoar; o que já foi pago vira crédito) |
 | Admin (caixa) | `!entrada 20,00 convidados avulso de Pedro Souza [05/03] [dinheiro]` · `!saida 120,00 equipamentos bola nova [10/03] [dinheiro]` · `!apagarlancamento #id` (se era pagamento de mensalidade, os meses voltam a ficar pendentes) · `!categoria nova <nome> entrada\|saida\|ambos` |

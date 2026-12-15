@@ -18,7 +18,8 @@ services:
     depends_on: [evolution]
 
   evolution:
-    image: ${EVOLUTION_IMAGE:-atendai/evolution-api:latest}   # o nome da imagem mudou entre versões: confira na doc e FIXE a versão
+    build: ./docker/evolution      # Evolution 2.3.8 + correção do QR code (ver docker/evolution/)
+    image: turma-evolution:2.3.8-qr
     restart: unless-stopped
     environment:
       SERVER_URL: http://evolution:8080

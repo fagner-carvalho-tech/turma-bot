@@ -126,6 +126,31 @@ test('parse do webhook da Evolution: texto, foto, PDF; ignora o próprio bot e p
   assert.equal(parseEvolution({ ...base, data: { ...base.data, message: { documentMessage: { mimetype: 'application/zip' } } } }, loader), null);
 });
 
+test('webhook com @lid: usa o telefone de participantAlt (formato real da Evolution 2.3.8)', () => {
+  const body = (key: object) => ({ event: 'messages.upsert', data: { key: { id: 'X', remoteJid: '1203@g.us', fromMe: false, ...key }, pushName: 'João', message: { conversation: 'Oi' } } });
+  const phone = (key: object) => parseEvolution(body(key))!.senderPhone;
+  assert.equal(phone({ participant: '30000000000001@lid', participantAlt: '5511999990001@s.whatsapp.net', addressingMode: 'lid' }), '5511999990001');
+  assert.equal(phone({ participant: '5511999990001:12@s.whatsapp.net', participantAlt: '30000000000001@lid' }), '5511999990001');
+  assert.equal(phone({ participant: '30000000000001@lid' }), '30000000000001'); // sem telefone: usa o id, que é estável
+});
+
+test('!ajuda: geral curta para todos; admin por assunto; todo comando citado existe', async () => {
+  const { say, admin } = setup();
+  const geral = gtext(await say('11', 'João', '!ajuda'));
+  assert.match(geral, /▪️ \*!lista\*\nMostra quem vai/);
+  assert.doesNotMatch(geral, /!ajuda admin|!saida/);
+  assert.match(gtext(await admin('!ajuda')), /!ajuda admin/);
+  const index = gtext(await admin('!ajuda admin'));
+  const topics = [...index.matchAll(/!ajuda (\w+)/g)].map((m) => m[1]!);
+  assert.equal(topics.length, 5);
+  for (const text of [geral, ...(await Promise.all(topics.map((x) => admin(`!ajuda ${x}`)))).map(gtext)]) {
+    for (const [, c] of text.matchAll(/▪️ \*(![^*]+)\*/g)) {
+      const s = setup(); // banco novo: só interessa se o comando é reconhecido
+      assert.doesNotMatch(gtext(await s.admin(c!)), /Não entendi|^Uso:|inválid/, c);
+    }
+  }
+});
+
 test('admin é reconhecido pelo telefone', async () => {
   const { db, say } = setup();
   await say(ADMIN, 'Fulano', '!lista');
